@@ -145,6 +145,13 @@ export default function Residentes({}: ComponentProps) {
     setFeedback(null)
   }
 
+  const handleCancelEdit = async () => {
+    setEditingResidenteId(null)
+    setFeedback(null)
+    // Recargar para descartar cambios no guardados de la edición inline.
+    await cargarResidentes()
+  }
+
   const handleNewResident = () => {
     setIsCreateOpen((prev) => !prev)
     setFeedback(null)
@@ -305,45 +312,6 @@ export default function Residentes({}: ComponentProps) {
         </button>
       </div>
 
-      {isCreateOpen && (
-        <div className="no-results" style={{ marginBottom: '1rem' }}>
-          <p><strong>Alta de residente</strong></p>
-          <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <input
-              className="search-input"
-              placeholder="Nombre completo"
-              value={newResidente.nombreCompleto}
-              onChange={(e) => setNewResidente((prev) => ({ ...prev, nombreCompleto: e.target.value }))}
-            />
-            <input
-              className="search-input"
-              placeholder="DNI (8 digitos)"
-              value={newResidente.dni}
-              onChange={(e) => setNewResidente((prev) => ({ ...prev, dni: e.target.value }))}
-            />
-            <input
-              className="search-input"
-              placeholder="Correo"
-              value={newResidente.correo}
-              onChange={(e) => setNewResidente((prev) => ({ ...prev, correo: e.target.value }))}
-            />
-            <input
-              className="search-input"
-              placeholder="Codigo de departamento (ej. A-101)"
-              value={newResidente.departamento}
-              onChange={(e) => setNewResidente((prev) => ({ ...prev, departamento: e.target.value.toUpperCase() }))}
-            />
-            <button
-              className="new-resident-btn"
-              onClick={() => void handleCreateResident()}
-              disabled={isSaving}
-            >
-              {isSaving ? 'Guardando...' : 'Guardar Residente'}
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Table */}
       <div className="residentes-table-container">
         <table className="residentes-table">
@@ -416,16 +384,26 @@ export default function Residentes({}: ComponentProps) {
                       ✏️ Editar
                     </button>
                     {editingResidenteId === residente.id && (
-                      <button 
-                        onClick={() => void handleSave(residente.id)}
-                        className="action-btn extend-btn"
-                        title="Guardar"
-                        disabled={isSaving}
-                      >
-                        {isSaving ? '⏳ Guardando' : '💾 Guardar'}
-                      </button>
+                      <>
+                        <button
+                          onClick={() => void handleSave(residente.id)}
+                          className="action-btn save-btn"
+                          title="Guardar"
+                          disabled={isSaving}
+                        >
+                          {isSaving ? '⏳ Guardando' : '💾 Guardar'}
+                        </button>
+                        <button
+                          onClick={() => void handleCancelEdit()}
+                          className="action-btn cancel-btn"
+                          title="Cancelar"
+                          disabled={isSaving}
+                        >
+                          ✖ Cancelar
+                        </button>
+                      </>
                     )}
-                    <button 
+                    <button
                       onClick={() => handleView(residente.id)}
                       className="action-btn view-btn"
                       title="Ver"
@@ -446,17 +424,106 @@ export default function Residentes({}: ComponentProps) {
         </div>
       )}
 
-      {selectedResidente && (
-        <div className="no-results" style={{ marginTop: '1rem' }}>
-          <p>
-            Residente seleccionado: {selectedResidente.nombre} | DNI: {selectedResidente.dni} | Depto: {selectedResidente.departamento} | Correo: {selectedResidente.telefono || '-'}
-          </p>
-        </div>
-      )}
-
       {filteredResidentes.length === 0 && (
         <div className="no-results">
           <p>No se encontraron residentes que coincidan con los criterios de búsqueda.</p>
+        </div>
+      )}
+
+      {/* Modal: Alta de residente */}
+      {isCreateOpen && (
+        <div className="modal-overlay" onClick={() => setIsCreateOpen(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Nuevo Residente</h2>
+              <button className="modal-close" onClick={() => setIsCreateOpen(false)} aria-label="Cerrar">✕</button>
+            </div>
+            <div className="modal-body">
+              <div className="modal-form-group">
+                <label>Nombre completo</label>
+                <input
+                  className="search-input"
+                  placeholder="Ej: Juan Diego Pérez López"
+                  value={newResidente.nombreCompleto}
+                  onChange={(e) => setNewResidente((prev) => ({ ...prev, nombreCompleto: e.target.value }))}
+                />
+              </div>
+              <div className="modal-form-group">
+                <label>DNI</label>
+                <input
+                  className="search-input"
+                  placeholder="12345678"
+                  value={newResidente.dni}
+                  onChange={(e) => setNewResidente((prev) => ({ ...prev, dni: e.target.value }))}
+                />
+              </div>
+              <div className="modal-form-group">
+                <label>Correo</label>
+                <input
+                  className="search-input"
+                  placeholder="correo@email.com"
+                  value={newResidente.correo}
+                  onChange={(e) => setNewResidente((prev) => ({ ...prev, correo: e.target.value }))}
+                />
+              </div>
+              <div className="modal-form-group">
+                <label>Departamento</label>
+                <input
+                  className="search-input"
+                  placeholder="Código (ej. A-101)"
+                  value={newResidente.departamento}
+                  onChange={(e) => setNewResidente((prev) => ({ ...prev, departamento: e.target.value.toUpperCase() }))}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn-cancel" onClick={() => setIsCreateOpen(false)}>Cancelar</button>
+              <button className="btn-confirm" onClick={() => void handleCreateResident()} disabled={isSaving}>
+                {isSaving ? 'Guardando...' : 'Guardar Residente'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Ver residente */}
+      {selectedResidente && (
+        <div className="modal-overlay" onClick={() => setSelectedResidenteId(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Detalle del Residente</h2>
+              <button className="modal-close" onClick={() => setSelectedResidenteId(null)} aria-label="Cerrar">✕</button>
+            </div>
+            <div className="modal-body">
+              <div className="detail-row">
+                <span className="detail-label">Nombre</span>
+                <span className="detail-value">{selectedResidente.nombre}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-label">DNI</span>
+                <span className="detail-value">{selectedResidente.dni}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-label">Departamento</span>
+                <span className="detail-value">{selectedResidente.departamento}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-label">Correo</span>
+                <span className="detail-value">{selectedResidente.telefono || '-'}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-label">Estado</span>
+                <span className="detail-value">
+                  <span className={`status-badge ${selectedResidente.estado.toLowerCase()}`}>
+                    {selectedResidente.estado}
+                  </span>
+                </span>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn-confirm" onClick={() => setSelectedResidenteId(null)}>Cerrar</button>
+            </div>
+          </div>
         </div>
       )}
     </div>

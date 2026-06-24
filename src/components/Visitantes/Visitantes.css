@@ -300,6 +300,20 @@
   color: #991b1b;
 }
 
+.status-badge.finalizado {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.status-badge.sin-ingreso {
+  background: #f3f4f6;
+  color: #6b7280;
+}
+
+.accion-vacia {
+  color: #9ca3af;
+}
+
 /* Actions */
 .actions-container {
   display: flex;

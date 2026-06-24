@@ -1,7 +1,20 @@
 import { useEffect, useState } from 'react'
 import './Visitantes.css'
-import type { Visitante, ComponentProps } from '../../types'
+import type { ComponentProps } from '../../types'
 import ApiService from '../../services/api'
+
+type EstadoVisita = 'Activo' | 'Finalizado' | 'Sin ingreso'
+
+type VisitanteRow = {
+  id: number
+  nombre: string
+  visitaA: string
+  entrada: string
+  salida: string
+  duracion: string
+  estado: EstadoVisita
+  registro: string
+}
 
 export default function Visitantes({}: ComponentProps) {
   const [searchTerm, setSearchTerm] = useState('')
@@ -13,54 +26,36 @@ export default function Visitantes({}: ComponentProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null)
 
-  const [visitantes, setVisitantes] = useState<Visitante[]>([])
-  const [extendModalOpen, setExtendModalOpen] = useState(false)
-  const [extendingVisitantId, setExtendingVisitantId] = useState<number | null>(null)
-  const [horasExtension, setHorasExtension] = useState(2)
+  const [visitantes, setVisitantes] = useState<VisitanteRow[]>([])
 
-  const parseDateTime = (fecha?: unknown, hora?: unknown) => {
-    const fechaStr = String(fecha || '').trim()
-    const horaStr = String(hora || '').trim()
-    if (!fechaStr || !horaStr) {
-      return null
-    }
-    const iso = `${fechaStr}T${horaStr.length === 5 ? `${horaStr}:00` : horaStr}`
-    const dt = new Date(iso)
+  // Combina fecha + hora en un Date (acepta HH:MM o HH:MM:SS).
+  const toDate = (fecha?: unknown, hora?: unknown) => {
+    const f = String(fecha || '').trim()
+    const h = String(hora || '').trim()
+    if (!f || !h) return null
+    const dt = new Date(`${f}T${h.length === 5 ? `${h}:00` : h}`)
     return Number.isNaN(dt.getTime()) ? null : dt
   }
 
-  const getEstadoYTiempo = (fecha?: unknown, hora?: unknown) => {
-    const inicio = parseDateTime(fecha, hora)
-    if (!inicio) {
-      return {
-        estado: 'Vencido' as const,
-        tiempoRestante: 'Sin hora',
-      }
-    }
-
-    const vencimiento = new Date(inicio.getTime() + 2 * 60 * 60 * 1000)
-    const restanteMs = vencimiento.getTime() - Date.now()
-    if (restanteMs <= 0) {
-      return {
-        estado: 'Vencido' as const,
-        tiempoRestante: '0h 0m',
-      }
-    }
-
-    const horas = Math.floor(restanteMs / (60 * 60 * 1000))
-    const minutos = Math.floor((restanteMs % (60 * 60 * 1000)) / (60 * 1000))
-    return {
-      estado: 'Activo' as const,
-      tiempoRestante: `${horas}h ${minutos}m`,
-    }
+  const calcDuracion = (fecha: unknown, entrada: unknown, salida: unknown) => {
+    const start = toDate(fecha, entrada)
+    if (!start) return '-'
+    const end = salida ? toDate(fecha, salida) : new Date()
+    if (!end) return '-'
+    let ms = end.getTime() - start.getTime()
+    if (ms < 0) ms += 24 * 60 * 60 * 1000 // cruzó medianoche
+    const horas = Math.floor(ms / (60 * 60 * 1000))
+    const minutos = Math.floor((ms % (60 * 60 * 1000)) / (60 * 1000))
+    return `${horas}h ${minutos}m`
   }
 
   const cargarVisitantes = async () => {
     setIsLoading(true)
     try {
-      const [rows, departamentos] = await Promise.all([
+      const [rows, departamentos, historial] = await Promise.all([
         ApiService.getVisitantes(),
         ApiService.getDepartamentos(),
+        ApiService.getHistorial(),
       ])
 
       const depMap = new Map<number, string>()
@@ -71,19 +66,48 @@ export default function Visitantes({}: ComponentProps) {
         }
       })
 
-      const mapped = rows.map((v) => {
-        const fechaVisita = String(v.fecha_visita || '')
-        const horaVisita = String(v.hora_visita || '')
-        const { estado, tiempoRestante } = getEstadoYTiempo(fechaVisita, horaVisita)
+      // Sesión más reciente por visitante (el historial viene ordenado desc por fecha/hora).
+      const sesionPorVisitante = new Map<number, Record<string, unknown>>()
+      historial.forEach((h) => {
+        const idv = Number(h.idvisitante)
+        if (Number.isNaN(idv) || !h.idvisitante) return
+        if (!sesionPorVisitante.has(idv)) {
+          sesionPorVisitante.set(idv, h)
+        }
+      })
+
+      const mapped: VisitanteRow[] = rows.map((v) => {
+        const id = Number(v.idvisitante)
         const idDepartamento = Number(v.iddepartamento)
+        const sesion = sesionPorVisitante.get(id)
+
+        let estado: EstadoVisita = 'Sin ingreso'
+        let entrada = '-'
+        let salida = '—'
+        let duracion = '-'
+
+        if (sesion) {
+          entrada = String(sesion.hora_entrada || '-').slice(0, 5)
+          if (sesion.hora_salida) {
+            estado = 'Finalizado'
+            salida = String(sesion.hora_salida).slice(0, 5)
+            duracion = calcDuracion(sesion.fecha_entrada, sesion.hora_entrada, sesion.hora_salida)
+          } else {
+            estado = 'Activo'
+            duracion = calcDuracion(sesion.fecha_entrada, sesion.hora_entrada, null)
+          }
+        }
+
+        const fechaVisita = String(v.fecha_visita || '')
         return {
-          id: Number(v.idvisitante),
+          id,
           nombre: `${String(v.nombre || '')} ${String(v.apellido || '')}`.trim(),
           visitaA: depMap.get(idDepartamento) || `ID ${idDepartamento}`,
-          horaEntrada: String(v.hora_visita || '-').slice(0, 5),
-          tiempoRestante,
+          entrada,
+          salida,
+          duracion,
           estado,
-          registro: fechaVisita ? new Date(fechaVisita).toLocaleDateString('es-PE') : '-',
+          registro: fechaVisita ? new Date(`${fechaVisita}T00:00:00`).toLocaleDateString('es-PE') : '-',
         }
       })
 
@@ -98,20 +122,26 @@ export default function Visitantes({}: ComponentProps) {
   }
 
   useEffect(() => {
-    cargarVisitantes()
+    void cargarVisitantes()
   }, [])
 
+  const hoyStr = new Date().toLocaleDateString('es-PE')
   const estadisticas = {
     visitantesActivos: visitantes.filter((v) => v.estado === 'Activo').length,
-    enEspera: 0,
-    vencidos: visitantes.filter((v) => v.estado === 'Vencido').length,
-    totalHoy: visitantes.length
+    finalizadosHoy: visitantes.filter((v) => v.estado === 'Finalizado' && v.registro === hoyStr).length,
+    totalHoy: visitantes.length,
   }
 
   const filteredVisitantes = visitantes.filter(visitante =>
     visitante.nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
     visitante.visitaA.toLowerCase().includes(searchTerm.toLowerCase())
   )
+
+  const estadoClass = (estado: EstadoVisita) => {
+    if (estado === 'Activo') return 'activo'
+    if (estado === 'Finalizado') return 'finalizado'
+    return 'sin-ingreso'
+  }
 
   const handleAutorizarIngreso = () => {
     const nombreCompletoLimpio = nombreCompleto.trim()
@@ -145,6 +175,7 @@ export default function Visitantes({}: ComponentProps) {
           hora_visita: now.toTimeString().slice(0, 8),
           depart_visita: visitaALimpio,
           acepta_foto: false,
+          acepta_terminos: true,
         })
 
         setFeedback('Ingreso autorizado y guardado en backend.')
@@ -163,52 +194,11 @@ export default function Visitantes({}: ComponentProps) {
     void registrar()
   }
 
-  const handleExtender = (id: number) => {
-    setExtendingVisitantId(id)
-    setHorasExtension(2)
-    setExtendModalOpen(true)
-  }
-
-  const handleConfirmExtend = async () => {
-    if (!extendingVisitantId) {
-      return
-    }
-
-    setActionLoadingId(extendingVisitantId)
-    try {
-      const visitante = await ApiService.getVisitantes()
-      const actual = visitante.find((v) => Number(v.idvisitante) === extendingVisitantId)
-      if (!actual) {
-        setFeedback('No se encontro el visitante seleccionado.')
-        return
-      }
-
-      const inicioActual = parseDateTime(actual.fecha_visita, actual.hora_visita)
-      const base = inicioActual && inicioActual.getTime() > Date.now() ? inicioActual : new Date()
-      const nuevaHora = new Date(base.getTime() + horasExtension * 60 * 60 * 1000)
-
-      await ApiService.updateVisitante(extendingVisitantId, {
-        fecha_visita: nuevaHora.toISOString().slice(0, 10),
-        hora_visita: nuevaHora.toTimeString().slice(0, 8),
-      })
-
-      setFeedback(`Visita extendida por ${horasExtension} horas y guardada en backend.`)
-      setExtendModalOpen(false)
-      setExtendingVisitantId(null)
-      await cargarVisitantes()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Error desconocido al extender visita.'
-      setFeedback(`No se pudo extender la visita: ${message}`)
-    } finally {
-      setActionLoadingId(null)
-    }
-  }
-
   const handleFinalizar = async (id: number) => {
     setActionLoadingId(id)
     try {
       await ApiService.finalizarVisitante(id)
-      setFeedback(`Visita ${id} finalizada correctamente.`)
+      setFeedback(`Visita finalizada. Hora de salida registrada.`)
       await cargarVisitantes()
       // notify other components (e.g. Historial) to refresh
       try {
@@ -243,7 +233,7 @@ export default function Visitantes({}: ComponentProps) {
             <p>Completa los datos básicos para autorizar el ingreso</p>
           </div>
         </div>
-        
+
         <div className="registro-form">
           <div className="form-row">
             <div className="form-group">
@@ -256,7 +246,7 @@ export default function Visitantes({}: ComponentProps) {
                 className="form-input"
               />
             </div>
-            
+
             <div className="form-group">
               <label>DNI</label>
               <input
@@ -267,7 +257,7 @@ export default function Visitantes({}: ComponentProps) {
                 className="form-input"
               />
             </div>
-            
+
             <div className="form-group">
               <label>Visita a</label>
               <input
@@ -278,8 +268,8 @@ export default function Visitantes({}: ComponentProps) {
                 className="form-input"
               />
             </div>
-            
-            <button onClick={handleAutorizarIngreso} className="autorizar-btn">
+
+            <button onClick={handleAutorizarIngreso} className="autorizar-btn" disabled={isSubmitting}>
               {isSubmitting ? 'Autorizando...' : 'Autorizar Ingreso'}
             </button>
           </div>
@@ -292,20 +282,15 @@ export default function Visitantes({}: ComponentProps) {
           <div className="stat-number">{estadisticas.visitantesActivos}</div>
           <div className="stat-label">Visitantes Activos</div>
         </div>
-        
+
         <div className="stat-card">
-          <div className="stat-number">{estadisticas.enEspera}</div>
-          <div className="stat-label">En Espera</div>
+          <div className="stat-number">{estadisticas.finalizadosHoy}</div>
+          <div className="stat-label">Finalizados Hoy</div>
         </div>
-        
-        <div className="stat-card">
-          <div className="stat-number">{estadisticas.vencidos}</div>
-          <div className="stat-label">Vencidos</div>
-        </div>
-        
+
         <div className="stat-card">
           <div className="stat-number">{estadisticas.totalHoy}</div>
-          <div className="stat-label">Total Hoy</div>
+          <div className="stat-label">Total</div>
         </div>
       </div>
 
@@ -315,7 +300,7 @@ export default function Visitantes({}: ComponentProps) {
           <span className="search-icon">🔍</span>
           <input
             type="text"
-            placeholder="Buscar por nombre, residente, hora..."
+            placeholder="Buscar por nombre o departamento..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="search-input"
@@ -329,19 +314,20 @@ export default function Visitantes({}: ComponentProps) {
         </div>
       )}
 
-      {/* Tabla de Visitantes Activos */}
+      {/* Tabla de Visitantes */}
       <div className="visitantes-table-container">
         <div className="table-header">
-          <h3>Visitantes Activos</h3>
+          <h3>Visitantes</h3>
         </div>
-        
+
         <table className="visitantes-table">
           <thead>
             <tr>
               <th>VISITANTE</th>
               <th>VISITA A</th>
-              <th>HORA DE ENTRADA</th>
-              <th>TIEMPO RESTANTE</th>
+              <th>ENTRADA</th>
+              <th>SALIDA</th>
+              <th>DURACIÓN</th>
               <th>ESTADO</th>
               <th>REGISTRO</th>
               <th>ACCIONES</th>
@@ -350,37 +336,35 @@ export default function Visitantes({}: ComponentProps) {
           <tbody>
             {isLoading && (
               <tr>
-                <td colSpan={7}>Cargando visitantes...</td>
+                <td colSpan={8}>Cargando visitantes...</td>
               </tr>
             )}
             {filteredVisitantes.map((visitante) => (
               <tr key={visitante.id}>
                 <td className="visitante-name">{visitante.nombre}</td>
                 <td className="visita-a">{visitante.visitaA}</td>
-                <td>{visitante.horaEntrada}</td>
-                <td>{visitante.tiempoRestante}</td>
+                <td>{visitante.entrada}</td>
+                <td>{visitante.salida}</td>
+                <td>{visitante.duracion}</td>
                 <td>
-                  <span className={`status-badge ${visitante.estado.toLowerCase()}`}>
+                  <span className={`status-badge ${estadoClass(visitante.estado)}`}>
                     {visitante.estado}
                   </span>
                 </td>
                 <td>{visitante.registro}</td>
                 <td>
                   <div className="actions-container">
-                    <button 
-                      onClick={() => handleExtender(visitante.id)}
-                      className="action-btn extend-btn"
-                      disabled={actionLoadingId === visitante.id}
-                    >
-                      {actionLoadingId === visitante.id ? 'Procesando...' : 'Extender'}
-                    </button>
-                    <button 
-                      onClick={() => void handleFinalizar(visitante.id)}
-                      className="action-btn finalize-btn"
-                      disabled={actionLoadingId === visitante.id}
-                    >
-                      {actionLoadingId === visitante.id ? 'Procesando...' : 'Finalizar'}
-                    </button>
+                    {visitante.estado !== 'Finalizado' ? (
+                      <button
+                        onClick={() => void handleFinalizar(visitante.id)}
+                        className="action-btn finalize-btn"
+                        disabled={actionLoadingId === visitante.id}
+                      >
+                        {actionLoadingId === visitante.id ? 'Procesando...' : 'Finalizar'}
+                      </button>
+                    ) : (
+                      <span className="accion-vacia">—</span>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -389,60 +373,9 @@ export default function Visitantes({}: ComponentProps) {
         </table>
       </div>
 
-      {filteredVisitantes.length === 0 && (
+      {filteredVisitantes.length === 0 && !isLoading && (
         <div className="no-results">
           <p>No se encontraron visitantes que coincidan con la búsqueda.</p>
-        </div>
-      )}
-
-      {/* Modal de Extensión */}
-      {extendModalOpen && (
-        <div className="modal-overlay" onClick={() => setExtendModalOpen(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Extender Visita</h2>
-              <button 
-                className="modal-close" 
-                onClick={() => setExtendModalOpen(false)}
-              >
-                ✕
-              </button>
-            </div>
-            
-            <div className="modal-body">
-              <p className="modal-label">Selecciona cuántas horas deseas extender la visita:</p>
-              
-              <div className="hours-selector">
-                {[1, 2, 4, 8].map((hours) => (
-                  <button
-                    key={hours}
-                    className={`hour-option ${horasExtension === hours ? 'active' : ''}`}
-                    onClick={() => setHorasExtension(hours)}
-                  >
-                    {hours}h
-                  </button>
-                ))}
-              </div>
-            </div>
-            
-            <div className="modal-footer">
-              <button 
-                className="btn-cancel"
-                onClick={() => setExtendModalOpen(false)}
-              >
-                Cancelar
-              </button>
-              <button 
-                className="btn-confirm"
-                onClick={() => void handleConfirmExtend()}
-                disabled={extendingVisitantId !== null && actionLoadingId === extendingVisitantId}
-              >
-                {extendingVisitantId !== null && actionLoadingId === extendingVisitantId
-                  ? 'Guardando...'
-                  : `Extender ${horasExtension}h`}
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </div>
